@@ -157,8 +157,19 @@
     const BUNDLE_SPLIT={"scene_3c3fe7bc5c17ee905e00f82f2e0bf3d3.4cc005c788cbf7c6702c218aabb56fb1.bundle": ["scene_3c3fe7bc5c17ee905e00f82f2e0bf3d3.4cc005c788cbf7c6702c218aabb56fb1.bundle.part00", "scene_3c3fe7bc5c17ee905e00f82f2e0bf3d3.4cc005c788cbf7c6702c218aabb56fb1.bundle.part01", "scene_3c3fe7bc5c17ee905e00f82f2e0bf3d3.4cc005c788cbf7c6702c218aabb56fb1.bundle.part02"], "scene_3c3fe7bc5c17ee905e00f82f2e0bf3d3.5f411caeca58394e6cb2f163ba672538.bundle": ["scene_3c3fe7bc5c17ee905e00f82f2e0bf3d3.5f411caeca58394e6cb2f163ba672538.bundle.part00", "scene_3c3fe7bc5c17ee905e00f82f2e0bf3d3.5f411caeca58394e6cb2f163ba672538.bundle.part01", "scene_3c3fe7bc5c17ee905e00f82f2e0bf3d3.5f411caeca58394e6cb2f163ba672538.bundle.part02"], "scene_990d31205449079a5ea0813ee65062c8.1a67737e728f018b013063389f0c7049.bundle": ["scene_990d31205449079a5ea0813ee65062c8.1a67737e728f018b013063389f0c7049.bundle.part00", "scene_990d31205449079a5ea0813ee65062c8.1a67737e728f018b013063389f0c7049.bundle.part01", "scene_990d31205449079a5ea0813ee65062c8.1a67737e728f018b013063389f0c7049.bundle.part02"], "scene_990d31205449079a5ea0813ee65062c8.90dccf6d021659b53afc2e2f281b95dc.bundle": ["scene_990d31205449079a5ea0813ee65062c8.90dccf6d021659b53afc2e2f281b95dc.bundle.part00", "scene_990d31205449079a5ea0813ee65062c8.90dccf6d021659b53afc2e2f281b95dc.bundle.part01", "scene_990d31205449079a5ea0813ee65062c8.90dccf6d021659b53afc2e2f281b95dc.bundle.part02"], "scene_990d31205449079a5ea0813ee65062c8.b49351d2e9a8c5b3c4dad31af469d333.bundle": ["scene_990d31205449079a5ea0813ee65062c8.b49351d2e9a8c5b3c4dad31af469d333.bundle.part00", "scene_990d31205449079a5ea0813ee65062c8.b49351d2e9a8c5b3c4dad31af469d333.bundle.part01", "scene_990d31205449079a5ea0813ee65062c8.b49351d2e9a8c5b3c4dad31af469d333.bundle.part02"], "scene_990d31205449079a5ea0813ee65062c8.c1dcb130bd2246197c93095f98482a7d.bundle": ["scene_990d31205449079a5ea0813ee65062c8.c1dcb130bd2246197c93095f98482a7d.bundle.part00", "scene_990d31205449079a5ea0813ee65062c8.c1dcb130bd2246197c93095f98482a7d.bundle.part01", "scene_990d31205449079a5ea0813ee65062c8.c1dcb130bd2246197c93095f98482a7d.bundle.part02"], "scene_990d31205449079a5ea0813ee65062c8.de3e09db4b756b0446348675e73588a0.bundle": ["scene_990d31205449079a5ea0813ee65062c8.de3e09db4b756b0446348675e73588a0.bundle.part00", "scene_990d31205449079a5ea0813ee65062c8.de3e09db4b756b0446348675e73588a0.bundle.part01", "scene_990d31205449079a5ea0813ee65062c8.de3e09db4b756b0446348675e73588a0.bundle.part02"]};
     const bundlePrefix=new URL('StreamingAssets/Bundles/',baseUrl).href;
     function bundleFile(value){try{const u=new URL(typeof value==='string'||value instanceof URL?String(value):value.url,location.href);if(u.href.startsWith(bundlePrefix)){const f=u.href.slice(bundlePrefix.length).split('?')[0];if(f.endsWith('.bundle'))return f;}}catch{}return null;}
+    let levelCachePromise=null;
+    function levelCache(){return levelCachePromise||(levelCachePromise=('caches' in window?caches.open('hff-levels-v1'):Promise.reject()).catch(()=>null));}
     async function bundleBlobUrl(file){
-      const blobs=await Promise.all(BUNDLE_SPLIT[file].map(async name=>{const r=await nativeFetch(BUNDLE_DATA+name,{credentials:'omit'});if(!r.ok)throw new Error('Could not download '+name+' (HTTP '+r.status+').');return r.blob();}));
+      const cache=await levelCache();
+      const blobs=await Promise.all((BUNDLE_SPLIT[file]||[file]).map(async name=>{
+        const url=BUNDLE_DATA+name;let response=cache&&await cache.match(url).catch(()=>null);
+        if(!response){
+          response=await nativeFetch(url,{credentials:'omit'});
+          if(!response.ok)throw new Error('Could not download '+name+' (HTTP '+response.status+').');
+          if(cache)cache.put(url,response.clone()).catch(()=>{});
+        }
+        return response.blob();
+      }));
       return URL.createObjectURL(new Blob(blobs));
     }
     const trackedFetch=window.fetch;
@@ -167,11 +178,10 @@
       if(!f)return trackedFetch(input,init);
       const id=beginDownload(new URL(bundlePrefix+f));
       try{
-        let target=BUNDLE_DATA+f,blob=null;
-        if(BUNDLE_SPLIT[f]){blob=await bundleBlobUrl(f);target=blob;}
-        const response=await nativeFetch(target,{...init,credentials:'omit'});
+        const blob=await bundleBlobUrl(f);
+        const response=await nativeFetch(blob,{...init,credentials:'omit'});
         endDownload(id,response.ok);
-        if(blob)setTimeout(()=>URL.revokeObjectURL(blob),60000);
+        setTimeout(()=>URL.revokeObjectURL(blob),60000);
         return response;
       }catch(error){endDownload(id,false);throw error;}
     };
@@ -216,11 +226,11 @@
     XMLHttpRequest.prototype.open=function(method,url,...rest){
       const f=String(method).toUpperCase()==='GET'?bundleFile(url):null;
       xhrBundle.set(this,f?{f,rest}:null);
-      return hookedOpen.call(this,method,f&&!BUNDLE_SPLIT[f]?BUNDLE_DATA+f:url,...rest);
+      return hookedOpen.call(this,method,url,...rest);
     };
     XMLHttpRequest.prototype.send=function(...args){
       const b=xhrBundle.get(this);
-      if(!b||!BUNDLE_SPLIT[b.f])return hookedSend.apply(this,args);
+      if(!b)return hookedSend.apply(this,args);
       bundleBlobUrl(b.f).then(blob=>{
         hookedOpen.call(this,'GET',blob,...b.rest);
         this.addEventListener('loadend',()=>URL.revokeObjectURL(blob),{once:true});
@@ -312,10 +322,55 @@
       if(now-lastAdjustment>15000&&slow>=4&&renderScale>.65){renderScale=Math.max(.65,renderScale*.9);slow=fast=0;lastAdjustment=now;resize();}
       else if(now-lastAdjustment>60000&&fast>=15&&renderScale<1){renderScale=Math.min(1,renderScale*1.05);slow=fast=0;lastAdjustment=now;resize();}
     });
+
+    // Download every level once, on the loading screen, into the browser's cache (Cache Storage); later visits start at once.
+    async function preloadLevels(){
+      const params=new URLSearchParams(location.search);
+      if(params.get('preload')==='0'||!('caches' in window))return;
+      let skipped=false;const button=document.createElement('button');
+      button.textContent='Skip (levels download when you start them)';button.style.marginTop='1.2rem';
+      button.onclick=()=>{skipped=true;};document.querySelector('.loading').appendChild(button);
+      try{
+        const cache=await levelCache();if(!cache)return;
+        const manifest=await (await nativeFetch('bundles-split.json',{cache:'no-store'})).json();
+        const have=new Set((await cache.keys()).map(r=>r.url));
+        const todo=Object.entries(manifest.sizes).filter(([name])=>!have.has(new URL(BUNDLE_DATA+name,location.href).href));
+        const total=Object.values(manifest.sizes).reduce((a,b)=>a+b,0),remaining=todo.reduce((a,[,b])=>a+b,0);
+        if(!todo.length)return;
+        if(params.get('preload')!=='force')try{const e=await navigator.storage.estimate();if(e.quota&&e.quota-(e.usage||0)<remaining*1.1){console.warn('Not enough browser storage to keep all levels; they will load as needed.');return;}}catch{}
+        try{navigator.storage.persist&&navigator.storage.persist();}catch{}
+        let done=total-remaining;const gb=n=>(n/1e9).toFixed(2);
+        const paint=()=>{setProgress('Downloading all levels ('+gb(done)+' / '+gb(total)+' GB, only the first time)',done/total);};
+        paint();
+        const queue=todo.slice();let broken=false;
+        const worker=async()=>{
+          while(!skipped&&!broken&&queue.length){
+            const [name]=queue.shift(),url=BUNDLE_DATA+name;
+            for(let attempt=0;attempt<4&&!skipped;attempt++){
+              try{
+                const response=await nativeFetch(url,{credentials:'omit'});
+                if(!response.ok)throw new Error('HTTP '+response.status);
+                const reader=response.body.getReader(),chunks=[];let got=0;
+                for(;;){const r=await reader.read();if(r.done)break;chunks.push(r.value);got+=r.value.length;done+=r.value.length;paint();if(skipped){reader.cancel();break;}}
+                if(skipped){done-=got;break;}
+                await cache.put(url,new Response(new Blob(chunks),{headers:{'Content-Type':'application/octet-stream'}}));
+                break;
+              }catch(error){
+                if(error&&error.name==='QuotaExceededError'){broken=true;break;}
+                if(attempt===3){broken=true;console.warn('Level download stopped: '+error.message);}
+                else await new Promise(r=>setTimeout(r,1500*(attempt+1)));
+              }
+            }
+          }
+        };
+        await Promise.all([worker(),worker(),worker(),worker()]);
+      }catch(error){console.warn('Level preload skipped: '+(error&&error.message));}
+      finally{button.remove();}
+    }
     function startGame(){
       if(typeof WebAssembly==='undefined'||typeof WebGL2RenderingContext==='undefined'){fail('This browser needs WebAssembly and WebGL 2 to run the game.');return;}
       resize();setProgress('Downloading game',0);const buildUrl='Build';
-      const config={arguments:[],dataUrl:buildUrl+'/cc81455484701f6ea369d67335f9ec12.data',frameworkUrl:buildUrl+'/b9f3b5db85450f1df2240c939ebde11e.framework.js',codeUrl:buildUrl+'/7afd62d09b445bd2187091ebeb37bba2.wasm',streamingAssetsUrl:'StreamingAssets',
+      const config={arguments:[],dataUrl:buildUrl+'/32c3e3aa518d09378a80edf587089cda.data',frameworkUrl:buildUrl+'/e0eb9104b2ddae1f2429fcb4bcd0c24a.framework.js',codeUrl:buildUrl+'/73dba55f1b643af519d571862662a048.wasm',streamingAssetsUrl:'StreamingAssets',
         companyName:"Local Web Port",productName:"Human Fall Flat",productVersion:"1.0",
         matchWebGLToCanvasSize:false,autoSyncPersistentDataPath:true,
         cacheControl:url=>/[a-f0-9]{32}/i.test(url)&&/\.(data|bundle)(\.br|\.gz)?(?:\?|$)/i.test(url)?'immutable':'no-store',
@@ -329,7 +384,7 @@
       };
       document.body.appendChild(script);
     }
-    startGame();
+    preloadLevels().then(startGame);
   </script>
 </body>
 </html>

@@ -48,11 +48,12 @@ for root, _, files in os.walk(sa_dst):
     for f in files: assert os.path.getsize(os.path.join(root, f)) < LIMIT, f
 
 # --- Bundles -> data branch folder ---
-split = {}
+split, sizes = {}, {}
 bsrc = os.path.join(sa_src, 'Bundles')
 for f in sorted(os.listdir(bsrc)):
     if f == 'catalog.json': continue
     p = os.path.join(bsrc, f); size = os.path.getsize(p)
+    sizes.update({f: size} if size < LIMIT else {'%s.part%02d' % (f, i): min(PART, size - i * PART) for i in range(-(-size // PART))})
     if size < LIMIT:
         if DATA: shutil.copyfile(p, os.path.join(DATA, f))
         continue
@@ -97,8 +98,19 @@ bundles_fetch = """
     const BUNDLE_SPLIT=%s;
     const bundlePrefix=new URL('StreamingAssets/Bundles/',baseUrl).href;
     function bundleFile(value){try{const u=new URL(typeof value==='string'||value instanceof URL?String(value):value.url,location.href);if(u.href.startsWith(bundlePrefix)){const f=u.href.slice(bundlePrefix.length).split('?')[0];if(f.endsWith('.bundle'))return f;}}catch{}return null;}
+    let levelCachePromise=null;
+    function levelCache(){return levelCachePromise||(levelCachePromise=('caches' in window?caches.open('hff-levels-v1'):Promise.reject()).catch(()=>null));}
     async function bundleBlobUrl(file){
-      const blobs=await Promise.all(BUNDLE_SPLIT[file].map(async name=>{const r=await nativeFetch(BUNDLE_DATA+name,{credentials:'omit'});if(!r.ok)throw new Error('Could not download '+name+' (HTTP '+r.status+').');return r.blob();}));
+      const cache=await levelCache();
+      const blobs=await Promise.all((BUNDLE_SPLIT[file]||[file]).map(async name=>{
+        const url=BUNDLE_DATA+name;let response=cache&&await cache.match(url).catch(()=>null);
+        if(!response){
+          response=await nativeFetch(url,{credentials:'omit'});
+          if(!response.ok)throw new Error('Could not download '+name+' (HTTP '+response.status+').');
+          if(cache)cache.put(url,response.clone()).catch(()=>{});
+        }
+        return response.blob();
+      }));
       return URL.createObjectURL(new Blob(blobs));
     }
     const trackedFetch=window.fetch;
@@ -107,11 +119,10 @@ bundles_fetch = """
       if(!f)return trackedFetch(input,init);
       const id=beginDownload(new URL(bundlePrefix+f));
       try{
-        let target=BUNDLE_DATA+f,blob=null;
-        if(BUNDLE_SPLIT[f]){blob=await bundleBlobUrl(f);target=blob;}
-        const response=await nativeFetch(target,{...init,credentials:'omit'});
+        const blob=await bundleBlobUrl(f);
+        const response=await nativeFetch(blob,{...init,credentials:'omit'});
         endDownload(id,response.ok);
-        if(blob)setTimeout(()=>URL.revokeObjectURL(blob),60000);
+        setTimeout(()=>URL.revokeObjectURL(blob),60000);
         return response;
       }catch(error){endDownload(id,false);throw error;}
     };
@@ -121,11 +132,11 @@ bundles_xhr = """
     XMLHttpRequest.prototype.open=function(method,url,...rest){
       const f=String(method).toUpperCase()==='GET'?bundleFile(url):null;
       xhrBundle.set(this,f?{f,rest}:null);
-      return hookedOpen.call(this,method,f&&!BUNDLE_SPLIT[f]?BUNDLE_DATA+f:url,...rest);
+      return hookedOpen.call(this,method,url,...rest);
     };
     XMLHttpRequest.prototype.send=function(...args){
       const b=xhrBundle.get(this);
-      if(!b||!BUNDLE_SPLIT[b.f])return hookedSend.apply(this,args);
+      if(!b)return hookedSend.apply(this,args);
       bundleBlobUrl(b.f).then(blob=>{
         hookedOpen.call(this,'GET',blob,...b.rest);
         this.addEventListener('loadend',()=>URL.revokeObjectURL(blob),{once:true});
@@ -133,14 +144,65 @@ bundles_xhr = """
       },error=>{console.error(error);this.dispatchEvent(new ProgressEvent('error'));this.dispatchEvent(new ProgressEvent('loadend'));});
     };
 """
+
+preload = r"""
+    // Download every level once, on the loading screen, into the browser's cache (Cache Storage); later visits start at once.
+    async function preloadLevels(){
+      const params=new URLSearchParams(location.search);
+      if(params.get('preload')==='0'||!('caches' in window))return;
+      let skipped=false;const button=document.createElement('button');
+      button.textContent='Skip (levels download when you start them)';button.style.marginTop='1.2rem';
+      button.onclick=()=>{skipped=true;};document.querySelector('.loading').appendChild(button);
+      try{
+        const cache=await levelCache();if(!cache)return;
+        const manifest=await (await nativeFetch('bundles-split.json',{cache:'no-store'})).json();
+        const have=new Set((await cache.keys()).map(r=>r.url));
+        const todo=Object.entries(manifest.sizes).filter(([name])=>!have.has(new URL(BUNDLE_DATA+name,location.href).href));
+        const total=Object.values(manifest.sizes).reduce((a,b)=>a+b,0),remaining=todo.reduce((a,[,b])=>a+b,0);
+        if(!todo.length)return;
+        if(params.get('preload')!=='force')try{const e=await navigator.storage.estimate();if(e.quota&&e.quota-(e.usage||0)<remaining*1.1){console.warn('Not enough browser storage to keep all levels; they will load as needed.');return;}}catch{}
+        try{navigator.storage.persist&&navigator.storage.persist();}catch{}
+        let done=total-remaining;const gb=n=>(n/1e9).toFixed(2);
+        const paint=()=>{setProgress('Downloading all levels ('+gb(done)+' / '+gb(total)+' GB, only the first time)',done/total);};
+        paint();
+        const queue=todo.slice();let broken=false;
+        const worker=async()=>{
+          while(!skipped&&!broken&&queue.length){
+            const [name]=queue.shift(),url=BUNDLE_DATA+name;
+            for(let attempt=0;attempt<4&&!skipped;attempt++){
+              try{
+                const response=await nativeFetch(url,{credentials:'omit'});
+                if(!response.ok)throw new Error('HTTP '+response.status);
+                const reader=response.body.getReader(),chunks=[];let got=0;
+                for(;;){const r=await reader.read();if(r.done)break;chunks.push(r.value);got+=r.value.length;done+=r.value.length;paint();if(skipped){reader.cancel();break;}}
+                if(skipped){done-=got;break;}
+                await cache.put(url,new Response(new Blob(chunks),{headers:{'Content-Type':'application/octet-stream'}}));
+                break;
+              }catch(error){
+                if(error&&error.name==='QuotaExceededError'){broken=true;break;}
+                if(attempt===3){broken=true;console.warn('Level download stopped: '+error.message);}
+                else await new Promise(r=>setTimeout(r,1500*(attempt+1)));
+              }
+            }
+          }
+        };
+        await Promise.all([worker(),worker(),worker(),worker()]);
+      }catch(error){console.warn('Level preload skipped: '+(error&&error.message));}
+      finally{button.remove();}
+    }
+"""
 def put(text, marker, add, before=True):
     assert text.count(marker) == 1, marker
     return text.replace(marker, (add.replace('\n', nl) + marker) if before else (marker + add.replace('\n', nl)))
 html = put(html, '    // Forward stream chunks with backpressure', rooms)
 html = put(html, '    const xhrUrls=new WeakMap()', bundles_fetch)
 html = put(html, '    new MutationObserver(records=>', bundles_xhr)
+html = put(html, '    function startGame(){', preload)
+last = html.rfind('startGame();')
+assert last > 0 and html.count('    startGame();') == 1
+html = html[:last] + 'preloadLevels().then(startGame);' + html[last + len('startGame();'):]
 io.open(os.path.join(MAIN, 'index.html'), 'w', encoding='utf8', newline='').write(html)
-json.dump({'split': split}, open(os.path.join(MAIN, 'bundles-split.json'), 'w'))
+json.dump({'split': split, 'sizes': sizes}, open(os.path.join(MAIN, 'bundles-split.json'), 'w'))
 open(os.path.join(MAIN, '.nojekyll'), 'w').write('')
 tot = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(MAIN) for f in fs if '.git' not in r)
 print('main %.0f MB' % (tot / 1e6), '| data files', len(os.listdir(DATA)) if DATA else 'unchanged', '| split bundles', len(split))

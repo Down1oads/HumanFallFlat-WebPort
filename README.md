@@ -7,6 +7,9 @@ Open https://down1oads.github.io/HumanFallFlat-WebPort/ and the game loads in th
 - `data` branch = the ~1000 level files (about 5 GB). The page fetches them from `raw.githubusercontent.com`; the few files over 100 MB are stored in pieces and joined by the page.
 - `tools/make-dist.py` builds both folders from the finished Unity build.
 
+## Loading
+The first visit downloads all levels (about 5.4 GB) on the loading screen and keeps them in the browser, so nothing downloads while playing and later visits start at once. A Skip button on the loading screen starts the game right away and fetches levels as they are started. If the browser has too little free storage, the preload is skipped automatically.
+
 ## Multiplayer
 - Host a room, share the **6-digit room code**, the other player enters it under Multiplayer > Join.
 - Game traffic goes directly between the two browsers over WebRTC. Only the first handshake goes through the free public service ntfy.sh, encrypted with a key made from the room code.

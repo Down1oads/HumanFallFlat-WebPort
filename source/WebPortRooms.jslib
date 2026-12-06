@@ -11,9 +11,11 @@ mergeInto(LibraryManager.library, {
         if (key.toLowerCase() === 'a') { code.selectAll = true; consume(event); }
         return;
       }
-      if (event.altKey || event.isComposing) return;
-      if (/^[0-9]$/.test(key)) {
-        code.text = ((code.selectAll ? '' : code.text) + key.toUpperCase()).slice(0, 6);
+      // digits from the number row or the numpad, whatever the keyboard layout or input method reports in event.key
+      var digit = /^[0-9]$/.test(key) ? key : ((/^(?:Digit|Numpad)([0-9])$/.exec(event.code || '') || [])[1] || null);
+      if ((event.altKey || event.isComposing) && digit === null) return;
+      if (digit !== null) {
+        code.text = ((code.selectAll ? '' : code.text) + digit).slice(0, 6);
       } else if (key === 'Backspace' || key === 'Delete') {
         code.text = code.selectAll ? '' : code.text.slice(0, -1);
       } else if (key === 'Enter') {
