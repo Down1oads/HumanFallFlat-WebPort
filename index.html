@@ -74,26 +74,6 @@
     const status=document.querySelector('#status'),progress=document.querySelector('#progress'),percent=document.querySelector('#percent');
     const diagnostics=document.querySelector('#diagnostics'),downloadList=document.querySelector('#downloads');
     const debugPanel=document.querySelector('#debug-panel'),qaLoad=document.querySelector('#qa-load');
-    // Keep the game running while the tab is hidden: browsers stop requestAnimationFrame there, so a worker timer drives it instead.
-    (()=>{
-      const nativeRaf=window.requestAnimationFrame.bind(window),nativeCancel=window.cancelAnimationFrame.bind(window);
-      let nextId=1;const pending=new Map();
-      window.requestAnimationFrame=callback=>{
-        const id=nextId++,entry={callback,native:0,done:false};
-        entry.native=nativeRaf(time=>{if(entry.done)return;entry.done=true;pending.delete(id);callback(time);});
-        pending.set(id,entry);return id;
-      };
-      window.cancelAnimationFrame=id=>{const entry=pending.get(id);if(!entry)return;entry.done=true;pending.delete(id);nativeCancel(entry.native);};
-      try{
-        const worker=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),16)'],{type:'text/javascript'})));
-        let last=0;
-        worker.onmessage=()=>{
-          if(!document.hidden)return;
-          const now=performance.now();if(now-last<30)return;last=now;
-          for(const [id,entry] of [...pending]){if(entry.done)continue;entry.done=true;pending.delete(id);nativeCancel(entry.native);try{entry.callback(now);}catch(error){console.error(error);}}
-        };
-      }catch(error){console.warn('Background running unavailable',error);}
-    })();
     let unity,renderScale=1,slow=0,fast=0,lastAdjustment=0,lastLevelLoad=0,initialBoot=true,failed=false;
     let sceneProgress=null;
     const frameSamples=[],activeDownloads=new Map(),failedDownloads=new Map();
@@ -275,7 +255,7 @@
     function resize(){
       const rect=canvas.getBoundingClientRect();
       if(!rect.width||!rect.height)return;
-      const ratio=Math.min(window.devicePixelRatio||1,2,2560/rect.width,1440/rect.height)*renderScale;
+      const ratio=Math.min(window.devicePixelRatio||1,1.5,1600/rect.width,900/rect.height)*renderScale;
       const width=Math.max(320,Math.round(rect.width*ratio)),height=Math.max(180,Math.round(rect.height*ratio));
       if(canvas.width!==width)canvas.width=width;
       if(canvas.height!==height)canvas.height=height;
@@ -390,12 +370,12 @@
     function startGame(){
       if(typeof WebAssembly==='undefined'||typeof WebGL2RenderingContext==='undefined'){fail('This browser needs WebAssembly and WebGL 2 to run the game.');return;}
       resize();setProgress('Downloading game',0);const buildUrl='Build';
-      const config={arguments:[],dataUrl:buildUrl+'/a64bb6e62e66dcaff10d95015bebf496.data',frameworkUrl:buildUrl+'/e0eb9104b2ddae1f2429fcb4bcd0c24a.framework.js',codeUrl:buildUrl+'/1c2b9acba2198e00e3e41e664f9618ca.wasm',streamingAssetsUrl:'StreamingAssets',
+      const config={arguments:[],dataUrl:buildUrl+'/f517404770aed0905ddc6c8a938e566d.data',frameworkUrl:buildUrl+'/a566cae25b972978244140124e6b3b5e.framework.js',codeUrl:buildUrl+'/076fc7f7395d3fdafcd6d10083083399.wasm',streamingAssetsUrl:'StreamingAssets',
         companyName:"Local Web Port",productName:"Human Fall Flat",productVersion:"1.0",
         matchWebGLToCanvasSize:false,autoSyncPersistentDataPath:true,
         cacheControl:url=>/[a-f0-9]{32}/i.test(url)&&/\.(data|bundle)(\.br|\.gz)?(?:\?|$)/i.test(url)?'immutable':'no-store',
         showBanner:(message,type)=>{if(type==='error')fail(message);else console.warn(message);},printErr:message=>{window.hffErrors.push(String(message));if(window.hffErrors.length>100)window.hffErrors.shift();console.error(message);}};
-      const script=document.createElement('script');script.src=buildUrl+'/c3d76dcf8eda98b9eb31c7f0d0b950ad.loader.js';script.onerror=()=>fail('Could not load '+script.src+'.');
+      const script=document.createElement('script');script.src=buildUrl+'/462d608f2bf30725f75375682a5c5a59.loader.js';script.onerror=()=>fail('Could not load '+script.src+'.');
       script.onload=()=>{
         if(failed)return;
         Promise.resolve().then(()=>createUnityInstance(canvas,config,value=>{
@@ -403,18 +383,6 @@
         })).then(instance=>{unity=instance;window.hffUnity=instance;showGame();}).catch(fail);
       };
       document.body.appendChild(script);
-    }
-    if(new URLSearchParams(location.search).get('keys')==='1'){
-      const box=document.createElement('pre');
-      box.style.cssText='position:fixed;left:0;top:0;z-index:99999;margin:0;padding:6px;background:#000c;color:#0f0;font:12px monospace;pointer-events:none;white-space:pre-wrap;max-width:60vw';
-      document.body.appendChild(box);
-      const log=[];
-      const show=(t)=>{if(t!=='tick'){log.push(t);if(log.length>8)log.shift();}const m=window.hffUnity&&window.hffUnity.Module;const w=m&&m.webRoomInput;box.textContent='webRoomInput: '+(w?('active text="'+w.text+'" action='+w.action):'none')+'\n'+log.join('\n');};
-      for(const type of['keydown','keyup','mousedown','focusin','focusout']){
-        window.addEventListener(type,e=>show(type+' key='+(e.key||'')+' code='+(e.code||'')+' target='+(e.target&&e.target.tagName)+' prevented='+e.defaultPrevented+' focus='+document.hasFocus()),true);
-        window.addEventListener(type,e=>show(type+' (bubble) prevented='+e.defaultPrevented),false);
-      }
-      setInterval(()=>show('tick'),1000);
     }
     preloadLevels().then(startGame);
   </script>
