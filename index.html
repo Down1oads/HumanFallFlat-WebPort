@@ -384,6 +384,18 @@
       };
       document.body.appendChild(script);
     }
+    if(new URLSearchParams(location.search).get('keys')==='1'){
+      const box=document.createElement('pre');
+      box.style.cssText='position:fixed;left:0;top:0;z-index:99999;margin:0;padding:6px;background:#000c;color:#0f0;font:12px monospace;pointer-events:none;white-space:pre-wrap;max-width:60vw';
+      document.body.appendChild(box);
+      const log=[];
+      const show=(t)=>{if(t!=='tick'){log.push(t);if(log.length>8)log.shift();}const m=window.hffUnity&&window.hffUnity.Module;const w=m&&m.webRoomInput;box.textContent='webRoomInput: '+(w?('active text="'+w.text+'" action='+w.action):'none')+'\n'+log.join('\n');};
+      for(const type of['keydown','keyup','mousedown','focusin','focusout']){
+        window.addEventListener(type,e=>show(type+' key='+(e.key||'')+' code='+(e.code||'')+' target='+(e.target&&e.target.tagName)+' prevented='+e.defaultPrevented+' focus='+document.hasFocus()),true);
+        window.addEventListener(type,e=>show(type+' (bubble) prevented='+e.defaultPrevented),false);
+      }
+      setInterval(()=>show('tick'),1000);
+    }
     preloadLevels().then(startGame);
   </script>
 </body>
