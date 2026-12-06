@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WebRTC connection check</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #000; color: #fff; font: 1rem/1.5 system-ui, sans-serif }
+    main { max-width: 700px; margin: auto; padding: 32px 20px }
+    h1 { font-size: 1.65rem; font-weight: 600; margin: 0 0 12px }
+    p { color: #ccc }
+    label { display: block; margin-top: 20px }
+    textarea, input, button { background: #000; color: #fff; border: 1px solid #888; font: inherit; padding: 8px 12px }
+    textarea { display: block; width: 100%; margin-top: 6px; min-height: 80px; resize: vertical; font: .85rem monospace }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px }
+    button:enabled { cursor: pointer }
+    button:disabled { color: #888; border-color: #444 }
+    :focus-visible { outline: 2px solid #fff; outline-offset: 3px }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>WebRTC connection check</h1>
+    <p>Create a room in one tab. Enter its code in a second tab on this computer and join. Rooms expire after two minutes.</p>
+    <label for="room-code">Room code</label>
+    <input id="room-code" type="text" autocomplete="off" spellcheck="false" maxlength="10" size="14">
+    <div class="actions">
+      <button id="create-room">Create room</button>
+      <button id="join-room">Join room</button>
+    </div>
+    <div class="actions">
+      <button id="probe" disabled>Test both channels</button>
+      <button id="reset" disabled>Reset</button>
+    </div>
+    <p id="status" role="status">Ready</p>
+    <details>
+      <summary>Manual connection</summary>
+      <p>Create an offer in the first tab. Paste it into the second tab and create an answer. Paste the answer back into the first tab and connect.</p>
+      <label for="remote">Connection details from the other tab</label>
+      <textarea id="remote" spellcheck="false" maxlength="65536"></textarea>
+      <div class="actions">
+        <button id="offer">Create offer</button>
+        <button id="answer">Create answer</button>
+        <button id="connect" disabled>Connect</button>
+      </div>
+      <label for="local">Connection details to copy</label>
+      <textarea id="local" readonly spellcheck="false"></textarea>
+    </details>
+  </main>
+  <script type="module">
+    import { PeerLink } from './peer.js';
+
+    const find = id => document.getElementById(id);
+    const [remote, local, offer, answer, connect, probe, reset, status] =
+      ['remote', 'local', 'offer', 'answer', 'connect', 'probe', 'reset', 'status'].map(find);
+    const [roomCode, createRoom, joinRoom] = ['room-code', 'create-room', 'join-room'].map(find);
+    let link, timer, pending, sequence = 0;
+    let roomSession;
+
+    function updateButtons() {
+      offer.disabled = answer.disabled = Boolean(link);
+      createRoom.disabled = joinRoom.disabled = Boolean(link);
+      connect.disabled = Boolean(roomSession) || link?.state !== 'waiting-answer';
+      probe.disabled = link?.state !== 'connected' || Boolean(pending);
+      reset.disabled = !link;
+    }
+
+    function clearProbe() { clearTimeout(timer); pending = undefined; }
+
+    async function requestRoom(path, method, signal, session) {
+      const headers = {};
+      if (session?.token) headers.Authorization = `Bearer ${session.token}`;
+      if (signal !== undefined) headers['Content-Type'] = 'application/json';
+      const response = await fetch('/webrtc-signaling' + path, {
+        method, headers, body: signal === undefined ? undefined : JSON.stringify({ signal }),
+        signal: method === 'DELETE' ? undefined : session?.cancel.signal,
+        keepalive: method === 'DELETE'
+      });
+      const result = await response.json().catch(() => {
+        throw new Error('Room codes need the updated local server. Manual connection is available below.');
+      });
+      if (!response.ok) throw new Error(result.error);
+      return result;
+    }
+
+    function releaseRoom() {
+      const session = roomSession;
+      roomSession = undefined;
+      if (!session) return;
+      session.cancel.abort();
+      if (session.code && session.token) requestRoom('/' + session.code, 'DELETE', undefined, session).catch(() => {});
+    }
+
+    function createLink() {
+      const current = new PeerLink();
+      link = current;
+      current.addEventListener('connected', () => {
+        status.textContent = 'Connected. Both channels are ready.';
+        updateButtons();
+      });
+      current.addEventListener('closed', event => {
+        clearProbe();
+        releaseRoom();
+        status.textContent = event.detail;
+        updateButtons();
+      });
+      current.addEventListener('packet', event => {
+        const { label, data } = event.detail;
+        const packet = new Uint8Array(data);
+        if (packet.length !== 5) return;
+        if (packet[0] === 1) {
+          packet[0] = 2;
+          current.send(label, packet);
+        } else if (packet[0] === 2 && pending?.id === new DataView(data).getUint32(1)) {
+          pending.remaining.delete(label);
+          if (pending.remaining.size === 0) {
+            clearProbe();
+            status.textContent = 'Both channels returned a test packet.';
+            updateButtons();
+          }
+        }
+      });
+      return current;
+    }
+
+    async function useRoom(hosting) {
+      const code = roomCode.value.trim().toUpperCase();
+      if (!hosting && !/^[A-F0-9]{10}$/.test(code)) {
+        status.textContent = 'Enter the ten-character room code.';
+        return;
+      }
+      let current;
+      try {
+        current = createLink();
+        const session = { cancel: new AbortController(), code: hosting ? undefined : code };
+        roomSession = session;
+        updateButtons();
+        status.textContent = hosting ? 'Creating room…' : 'Joining room…';
+        if (hosting) {
+          const signal = await current.offer();
+          const created = await requestRoom('', 'POST', signal, session);
+          if (link !== current) return;
+          session.code = created.code;
+          session.token = created.token;
+          roomCode.value = created.code;
+          status.textContent = 'Room ready. Enter the code in the other tab.';
+          const { signal: reply } = await requestRoom('/' + session.code + '/answer?wait=1', 'GET', undefined, session);
+          if (roomSession !== session) return;
+          if (!reply) throw new Error('Restart the local server to use room codes.');
+          status.textContent = 'Connecting…';
+          await current.accept(reply);
+          if (roomSession === session) releaseRoom();
+        } else {
+          const joined = await requestRoom('/' + code + '/join', 'POST', undefined, session);
+          if (link !== current) return;
+          session.token = joined.token;
+          const reply = await current.answer(joined.signal);
+          if (link !== current) return;
+          await requestRoom('/' + code + '/answer', 'POST', reply, session);
+          if (link === current && current.state !== 'connected') status.textContent = 'Connecting…';
+        }
+      } catch (error) {
+        if (link !== current) return;
+        current?.close();
+        link = undefined;
+        status.textContent = error.message;
+      }
+      updateButtons();
+    }
+
+    async function createCode(type) {
+      let current;
+      try {
+        current = createLink();
+        status.textContent = 'Gathering connection addresses…';
+        updateButtons();
+        const code = type === 'offer' ? await current.offer() : await current.answer(remote.value.trim());
+        if (link !== current) return;
+        local.value = code;
+        if (current.state !== 'connected') status.textContent = `Copy the ${type} to the other tab.`;
+      } catch (error) {
+        if (link !== current) return;
+        current?.close();
+        link = undefined;
+        status.textContent = error.message;
+      }
+      updateButtons();
+    }
+
+    offer.onclick = () => createCode('offer');
+    answer.onclick = () => createCode('answer');
+    createRoom.onclick = () => useRoom(true);
+    joinRoom.onclick = () => useRoom(false);
+    connect.onclick = async () => {
+      const current = link;
+      try {
+        const attempt = current.accept(remote.value.trim());
+        status.textContent = 'Connecting…';
+        updateButtons();
+        await attempt;
+      } catch (error) {
+        if (link === current) status.textContent = error.message;
+      }
+      updateButtons();
+    };
+    probe.onclick = () => {
+      const packet = new Uint8Array(5);
+      packet[0] = 1;
+      new DataView(packet.buffer).setUint32(1, ++sequence);
+      pending = { id: sequence, remaining: new Set(['reliable', 'realtime']) };
+      try {
+        for (const channel of pending.remaining)
+          if (!link.send(channel, packet)) throw new Error('The channel is busy. Try again.');
+        status.textContent = 'Waiting for both replies…';
+        timer = setTimeout(() => {
+          status.textContent = `No reply on ${[...pending.remaining].join(' and ')}. Try again.`;
+          clearProbe();
+          updateButtons();
+        }, 5000);
+      } catch (error) { clearProbe(); status.textContent = error.message; }
+      updateButtons();
+    };
+    reset.onclick = () => {
+      link?.close();
+      link = undefined;
+      remote.value = local.value = roomCode.value = '';
+      status.textContent = 'Ready';
+      updateButtons();
+    };
+    window.addEventListener('pagehide', () => link?.close());
+  </script>
+</body>
+</html>
