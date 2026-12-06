@@ -13,6 +13,7 @@ public class MultiplayerMenu : MenuTransition
 #if UNITY_WEBGL && !UNITY_EDITOR
 	private readonly byte[] roomCodeBytes = new byte[11];
 	private bool editingRoom;
+	private bool menuFocused;
 	[DllImport("__Internal")] private static extern void WebRoomEditCode(string value);
 	[DllImport("__Internal")] private static extern int WebRoomReadCode([Out] byte[] value, int capacity);
 	[DllImport("__Internal")] private static extern void WebRoomStopEditing();
@@ -21,6 +22,9 @@ public class MultiplayerMenu : MenuTransition
 	public override void OnGotFocus()
 	{
 		if (NetTransportWebLocal.Available && roomCode == null) AddRoomField();
+#if UNITY_WEBGL && !UNITY_EDITOR
+		menuFocused = true;
+#endif
 		base.OnGotFocus();
 	}
 
@@ -62,26 +66,28 @@ public class MultiplayerMenu : MenuTransition
 		base.Update();
 #if UNITY_WEBGL && !UNITY_EDITOR
 		if (roomCode == null) return;
-		bool selected = EventSystem.current.currentSelectedGameObject == roomCode.gameObject;
-		if (selected && !editingRoom)
+		// Typing always goes to the code field while this screen is open; it does not depend on the field being selected.
+		if (!menuFocused) return;
+		if (!editingRoom)
 		{
 			WebRoomEditCode(roomCode.text);
 			editingRoom = true;
 		}
-		if (!editingRoom) return;
 		int action = WebRoomReadCode(roomCodeBytes, roomCodeBytes.Length);
 		if (action != 0)
 		{
 			int length = System.Array.IndexOf(roomCodeBytes, (byte)0);
 			roomCode.text = Encoding.ASCII.GetString(roomCodeBytes, 0, length);
 		}
-		if (!selected || action == 2) StopEditingRoom();
 		if (action == 2) JoinClick();
 #endif
 	}
 
 	public override void OnLostFocus()
 	{
+#if UNITY_WEBGL && !UNITY_EDITOR
+		menuFocused = false;
+#endif
 		StopEditingRoom();
 		base.OnLostFocus();
 	}
