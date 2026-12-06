@@ -12,8 +12,8 @@ mergeInto(LibraryManager.library, {
         return;
       }
       if (event.altKey || event.isComposing) return;
-      if (/^[0-9a-f]$/i.test(key)) {
-        code.text = ((code.selectAll ? '' : code.text) + key.toUpperCase()).slice(0, 10);
+      if (/^[0-9]$/.test(key)) {
+        code.text = ((code.selectAll ? '' : code.text) + key.toUpperCase()).slice(0, 6);
       } else if (key === 'Backspace' || key === 'Delete') {
         code.text = code.selectAll ? '' : code.text.slice(0, -1);
       } else if (key === 'Enter') {
@@ -27,7 +27,7 @@ mergeInto(LibraryManager.library, {
     }, options);
     window.addEventListener('paste', function (event) {
       var text = event.clipboardData && event.clipboardData.getData('text').trim().toUpperCase();
-      if (!text || !/^[0-9A-F]{1,10}$/.test(text)) return;
+      if (!text || !/^[0-9]{1,6}$/.test(text)) return;
       code.text = text;
       code.action = 1;
       code.selectAll = false;

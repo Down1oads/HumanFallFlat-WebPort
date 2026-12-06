@@ -11,7 +11,8 @@ Usage: python tools/make-dist.py <build folder> <main dir> <data dir> [<node.exe
 """
 import io, json, os, re, shutil, subprocess, sys
 
-SRC, MAIN, DATA = [os.path.abspath(a) for a in sys.argv[1:4]]
+SRC, MAIN = [os.path.abspath(a) for a in sys.argv[1:3]]
+DATA = None if sys.argv[3] == '-' else os.path.abspath(sys.argv[3])  # '-' = leave the data folder alone (bundles unchanged)
 NODE = sys.argv[4] if len(sys.argv) > 4 else 'node'
 RAW = sys.argv[5] if len(sys.argv) > 5 else 'https://raw.githubusercontent.com/Down1oads/HumanFallFlat-WebPort/data/'
 PART, LIMIT = 90 * 1000 * 1000, 95 * 1000 * 1000
@@ -24,7 +25,7 @@ def clean(d, keep):
         shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
 
 clean(MAIN, ('.git', 'tools', 'source', 'webrtc', 'README.md'))
-clean(DATA, ('.git',))
+if DATA: clean(DATA, ('.git',))
 os.makedirs(os.path.join(MAIN, 'Build'))
 
 # --- Build files: Brotli-decompress with node ---
@@ -53,8 +54,11 @@ for f in sorted(os.listdir(bsrc)):
     if f == 'catalog.json': continue
     p = os.path.join(bsrc, f); size = os.path.getsize(p)
     if size < LIMIT:
-        shutil.copyfile(p, os.path.join(DATA, f)); continue
+        if DATA: shutil.copyfile(p, os.path.join(DATA, f))
+        continue
     parts = []
+    if not DATA:
+        split[f] = ['%s.part%02d' % (f, i) for i in range(-(-size // PART))]; continue
     with open(p, 'rb') as src:
         i = 0
         while True:
@@ -80,7 +84,7 @@ rooms = r"""
         if(at<0)return realFetch(input,init);
         const method=String(init?.method||input?.method||'GET').toUpperCase(),tail=u.pathname.slice(at+mark.length).split('/').filter(Boolean);
         const json=(status,value)=>Promise.resolve(new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}}));
-        if(method==='POST'&&tail.length===0)return json(200,{code:Array.from(crypto.getRandomValues(new Uint8Array(5)),b=>b.toString(16).padStart(2,'0')).join('').toUpperCase(),token:'page'});
+        if(method==='POST'&&tail.length===0)return json(200,{code:String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,'0'),token:'page'});
         if(method==='DELETE')return json(200,{});
         if(method==='GET'&&tail[1]==='answer')return new Promise((_,reject)=>{const s=init?.signal,stop=()=>reject(new DOMException('Aborted','AbortError'));if(s){if(s.aborted)stop();else s.addEventListener('abort',stop,{once:true});}});
         return json(404,{error:'Room not found on this page.'});
@@ -139,4 +143,4 @@ io.open(os.path.join(MAIN, 'index.html'), 'w', encoding='utf8', newline='').writ
 json.dump({'split': split}, open(os.path.join(MAIN, 'bundles-split.json'), 'w'))
 open(os.path.join(MAIN, '.nojekyll'), 'w').write('')
 tot = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(MAIN) for f in fs if '.git' not in r)
-print('main %.0f MB' % (tot / 1e6), '| data files', len(os.listdir(DATA)) - ('.git' in os.listdir(DATA)), '| split bundles', len(split))
+print('main %.0f MB' % (tot / 1e6), '| data files', len(os.listdir(DATA)) if DATA else 'unchanged', '| split bundles', len(split))

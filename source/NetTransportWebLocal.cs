@@ -41,9 +41,9 @@ namespace Multiplayer
         public bool PeerConnected => connected && announced;
         public static bool IsRoomCode(string code)
         {
-            if (code == null || code.Length != 10) return false;
+            if (code == null || code.Length != 6) return false;
             foreach (char character in code)
-                if (!Uri.IsHexDigit(character)) return false;
+                if (character < '0' || character > '9') return false;
             return true;
         }
 
@@ -85,7 +85,7 @@ namespace Multiplayer
                 return;
             }
 #endif
-            callback?.Invoke(null, IsRoomCode(code) ? Unavailable : "Enter the ten-character room code.");
+            callback?.Invoke(null, IsRoomCode(code) ? Unavailable : "Enter the six-digit room code.");
         }
 
         public override void StopServer() => Close();

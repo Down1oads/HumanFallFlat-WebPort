@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { readSignal } from './peer.mjs';
 
 const prefix = '/webrtc-signaling';
@@ -68,14 +68,14 @@ export function createRoomHandler({ ttl = 600000, capacity = 32, now = Date.now,
         readSignal(signal, 'offer');
         if (rooms.size >= capacity) { error(503, 'All test rooms are busy. Try again shortly.'); return true; }
         let code;
-        do { code = randomBytes(5).toString('hex').toUpperCase(); } while (rooms.has(code));
+        do { code = String(randomInt(0, 1000000)).padStart(6, '0'); } while (rooms.has(code));
         const room = { offer: signal, host: token(), expires: now() + ttl };
         rooms.set(code, room);
         send(201, { code, token: room.host });
         return true;
       }
 
-      const match = /^\/webrtc-signaling\/([A-F0-9]{10})(?:\/(join|answer))?$/.exec(pathname);
+      const match = /^\/webrtc-signaling\/([0-9]{6})(?:\/(join|answer))?$/.exec(pathname);
       if (!match) { error(404, 'Room not found.'); return true; }
       const [, code, action] = match;
       const room = rooms.get(code);

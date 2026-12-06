@@ -118,7 +118,7 @@
         if(at<0)return realFetch(input,init);
         const method=String(init?.method||input?.method||'GET').toUpperCase(),tail=u.pathname.slice(at+mark.length).split('/').filter(Boolean);
         const json=(status,value)=>Promise.resolve(new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}}));
-        if(method==='POST'&&tail.length===0)return json(200,{code:Array.from(crypto.getRandomValues(new Uint8Array(5)),b=>b.toString(16).padStart(2,'0')).join('').toUpperCase(),token:'page'});
+        if(method==='POST'&&tail.length===0)return json(200,{code:String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,'0'),token:'page'});
         if(method==='DELETE')return json(200,{});
         if(method==='GET'&&tail[1]==='answer')return new Promise((_,reject)=>{const s=init?.signal,stop=()=>reject(new DOMException('Aborted','AbortError'));if(s){if(s.aborted)stop();else s.addEventListener('abort',stop,{once:true});}});
         return json(404,{error:'Room not found on this page.'});
@@ -315,7 +315,7 @@
     function startGame(){
       if(typeof WebAssembly==='undefined'||typeof WebGL2RenderingContext==='undefined'){fail('This browser needs WebAssembly and WebGL 2 to run the game.');return;}
       resize();setProgress('Downloading game',0);const buildUrl='Build';
-      const config={arguments:[],dataUrl:buildUrl+'/3882141db955ade83a1dc197710d2345.data',frameworkUrl:buildUrl+'/2b27081e069b67a8460ff7fa9da0efd1.framework.js',codeUrl:buildUrl+'/e41c999ac480993d4a3212380999db46.wasm',streamingAssetsUrl:'StreamingAssets',
+      const config={arguments:[],dataUrl:buildUrl+'/cc81455484701f6ea369d67335f9ec12.data',frameworkUrl:buildUrl+'/b9f3b5db85450f1df2240c939ebde11e.framework.js',codeUrl:buildUrl+'/7afd62d09b445bd2187091ebeb37bba2.wasm',streamingAssetsUrl:'StreamingAssets',
         companyName:"Local Web Port",productName:"Human Fall Flat",productVersion:"1.0",
         matchWebGLToCanvasSize:false,autoSyncPersistentDataPath:true,
         cacheControl:url=>/[a-f0-9]{32}/i.test(url)&&/\.(data|bundle)(\.br|\.gz)?(?:\?|$)/i.test(url)?'immutable':'no-store',
