@@ -44,6 +44,10 @@ sa_src, sa_dst = os.path.join(SRC, 'StreamingAssets'), os.path.join(MAIN, 'Strea
 shutil.copytree(sa_src, sa_dst, ignore=shutil.ignore_patterns('Bundles'))
 os.makedirs(os.path.join(sa_dst, 'Bundles'))
 shutil.copyfile(os.path.join(sa_src, 'Bundles', 'catalog.json'), os.path.join(sa_dst, 'Bundles', 'catalog.json'))
+rooms_dir = os.path.join(sa_dst, 'WebRooms')
+for name in ('peer', 'online'):
+    text = open(os.path.join(rooms_dir, name + '.mjs'), encoding='utf-8').read().replace("'./peer.mjs'", "'./peer.js'")
+    open(os.path.join(rooms_dir, name + '.js'), 'w', encoding='utf-8', newline='').write(text)
 for root, _, files in os.walk(sa_dst):
     for f in files: assert os.path.getsize(os.path.join(root, f)) < LIMIT, f
 
@@ -75,10 +79,16 @@ html = html.replace('.data.br\'', '.data\'').replace('.framework.js.br\'', '.fra
 assert '.br\'' not in html.split('const config=')[1].split('streamingAssetsUrl')[0]
 
 rooms = r"""
+    // Many web hosts send .mjs files with a type browsers refuse to run as modules; the game imports the room code from
+    // .mjs files, so point those imports at .js copies (every host serves .js correctly).
+    (()=>{const dir=new URL('StreamingAssets/WebRooms/',location.href).href,imports={};for(const n of['peer','online'])imports[dir+n+'.mjs']=dir+n+'.js';
+      const map=document.createElement('script');map.type='importmap';map.textContent=JSON.stringify({imports});document.currentScript.before(map);})();
     // GitHub Pages has no game server. Answer the room-code calls inside the page: this browser can create a room code,
     // and players join through the online (ntfy.sh) path.
     (()=>{
-      if(!(/github\.io$/.test(location.hostname)||new URLSearchParams(location.search).get('rooms')==='page'))return;
+      const roomsMode=new URLSearchParams(location.search).get('rooms');
+      // only a computer on the local network can be running the room server (tools/webrtc/rooms.mjs); any other host has none
+      if(roomsMode==='server'||(roomsMode!=='page'&&/^(localhost|127\.|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname)))return;
       const realFetch=window.fetch.bind(window);
       window.fetch=function(input,init){
         const u=new URL(typeof input==='string'||input instanceof URL?String(input):input.url,location.href),mark='/webrtc-signaling',at=u.pathname.indexOf(mark);
@@ -100,16 +110,33 @@ bundles_fetch = """
     function bundleFile(value){try{const u=new URL(typeof value==='string'||value instanceof URL?String(value):value.url,location.href);if(u.href.startsWith(bundlePrefix)){const f=u.href.slice(bundlePrefix.length).split('?')[0];if(f.endsWith('.bundle'))return f;}}catch{}return null;}
     let levelCachePromise=null;
     function levelCache(){return levelCachePromise||(levelCachePromise=('caches' in window?caches.open('hff-levels-v1'):Promise.reject()).catch(()=>null));}
-    async function bundleBlobUrl(file){
+    async function downloadPart(url,name,onBytes){
+      for(let attempt=0;;attempt++){
+        const stop=new AbortController();let timer,got=0;
+        const alive=()=>{clearTimeout(timer);timer=setTimeout(()=>stop.abort(),45000);};
+        try{
+          alive();
+          const response=await nativeFetch(url,{credentials:'omit',signal:stop.signal});
+          if(!response.ok)throw new Error('HTTP '+response.status);
+          const reader=response.body.getReader(),chunks=[];
+          for(;;){const r=await reader.read();if(r.done)break;alive();chunks.push(r.value);got+=r.value.length;onBytes(r.value.length);}
+          return new Blob(chunks);
+        }catch(error){
+          onBytes(-got);
+          if(attempt>=3)throw new Error('Could not download '+name+' ('+error.message+').');
+          await new Promise(r=>setTimeout(r,1500*(attempt+1)));
+        }finally{clearTimeout(timer);}
+      }
+    }
+    async function bundleBlobUrl(file,onProgress){
+      let loaded=0;const onBytes=n=>{loaded+=n;if(onProgress)onProgress(loaded);};
       const cache=await levelCache();
       const blobs=await Promise.all((BUNDLE_SPLIT[file]||[file]).map(async name=>{
-        const url=BUNDLE_DATA+name;let response=cache&&await cache.match(url).catch(()=>null);
-        if(!response){
-          response=await nativeFetch(url,{credentials:'omit'});
-          if(!response.ok)throw new Error('Could not download '+name+' (HTTP '+response.status+').');
-          if(cache)cache.put(url,response.clone()).catch(()=>{});
-        }
-        return response.blob();
+        const url=BUNDLE_DATA+name,stored=cache&&await cache.match(url).catch(()=>null);
+        if(stored){const blob=await stored.blob();onBytes(blob.size);return blob;}
+        const blob=await downloadPart(url,name,onBytes);
+        if(cache)cache.put(url,new Response(blob)).catch(()=>{});
+        return blob;
       }));
       return URL.createObjectURL(new Blob(blobs));
     }
@@ -119,7 +146,7 @@ bundles_fetch = """
       if(!f)return trackedFetch(input,init);
       const id=beginDownload(new URL(bundlePrefix+f));
       try{
-        const blob=await bundleBlobUrl(f);
+        const blob=await bundleBlobUrl(f,loaded=>updateDownload(id,loaded,0));
         const response=await nativeFetch(blob,{...init,credentials:'omit'});
         endDownload(id,response.ok);
         setTimeout(()=>URL.revokeObjectURL(blob),60000);
