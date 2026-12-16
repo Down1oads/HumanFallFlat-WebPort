@@ -188,13 +188,14 @@
     async function downloadPart(url,name,onBytes){
       for(let attempt=0;;attempt++){
         const stop=new AbortController();let timer,got=0;
-        const alive=()=>{clearTimeout(timer);timer=setTimeout(()=>stop.abort(),45000);};
+        // proxies such as scramjet can hold a whole part before passing on the first byte: wait longer for the first data
+        const alive=()=>{clearTimeout(timer);timer=setTimeout(()=>stop.abort(),got?45000:180000);};
         try{
           alive();
           const response=await nativeFetch(url,{credentials:'omit',signal:stop.signal});
           if(!response.ok)throw new Error('HTTP '+response.status);
           const reader=response.body.getReader(),chunks=[];
-          for(;;){const r=await reader.read();if(r.done)break;alive();chunks.push(r.value);got+=r.value.length;onBytes(r.value.length);}
+          for(;;){const r=await reader.read();if(r.done)break;chunks.push(r.value);got+=r.value.length;alive();onBytes(r.value.length);}
           return new Blob(chunks);
         }catch(error){
           onBytes(-got);
